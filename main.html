@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Stock Forecaster</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js for data visualization -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Google Fonts: Roboto Mono for a 'tech' feel -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* A more unique, finance-themed design */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0D1117; /* GitHub dark background */
+        }
+        .mono-font {
+            font-family: 'Roboto Mono', monospace;
+        }
+        .card {
+            background: rgba(22, 27, 34, 0.6);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(48, 54, 61, 0.5);
+            position: relative;
+            overflow: hidden;
+        }
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0; right: 0; bottom: 0; left: 0;
+            background: radial-gradient(circle at top left, rgba(46, 160, 67, 0.15), transparent 40%);
+            pointer-events: none;
+        }
+        .loader {
+            border: 4px solid #2d333b;
+            border-top: 4px solid #2ea043; /* Market green */
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="text-gray-300 flex items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-4xl p-6 md:p-8 space-y-8">
+
+        <!-- Header Section -->
+        <div class="text-center">
+            <h1 class="text-3xl md:text-4xl font-bold text-white mono-font tracking-tighter">Precision Stock Forecaster</h1>
+            <p class="text-gray-400 mt-2">Forecasting with Double Exponential Smoothing</p>
+        </div>
+
+        <!-- Input Section -->
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
+            <input type="text" id="stockTicker" value="AAPL" placeholder="Enter Stock Ticker (e.g., AAPL)" class="w-full sm:w-64 bg-gray-800 text-white placeholder-gray-500 px-4 py-3 rounded-lg border-2 border-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-green-500 transition duration-300 mono-font">
+            <button id="predictBtn" class="w-full sm:w-auto bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg transition duration-300 transform hover:scale-105 shadow-lg shadow-green-900/50">
+                Forecast Next Day
+            </button>
+        </div>
+
+        <!-- Results Section -->
+        <div id="results" class="hidden">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+                <!-- Current Price Card -->
+                <div class="card p-6 rounded-xl">
+                    <h2 class="text-sm font-medium text-gray-400 mb-2">Last Closing Price</h2>
+                    <p id="currentPrice" class="text-3xl font-bold text-white mono-font">-</p>
+                </div>
+                <!-- Predicted Price Card -->
+                <div class="card p-6 rounded-xl">
+                    <h2 class="text-sm font-medium text-gray-400 mb-2">DES Forecasted Close</h2>
+                    <p id="predictedPrice" class="text-3xl font-bold text-green-400 mono-font">-</p>
+                </div>
+                 <!-- Trend Card -->
+                <div class="card p-6 rounded-xl">
+                    <h2 class="text-sm font-medium text-gray-400 mb-2">Detected Trend (per day)</h2>
+                    <p id="trend" class="text-3xl font-bold text-blue-400 mono-font">-</p>
+                </div>
+            </div>
+
+            <!-- Chart Container -->
+            <div class="card p-4 rounded-xl">
+                <canvas id="priceChart"></canvas>
+            </div>
+        </div>
+        
+        <!-- Loading Indicator -->
+        <div id="loader" class="hidden flex items-center justify-center py-10">
+            <div class="loader"></div>
+            <p class="ml-4 text-gray-400">Computing market vectors...</p>
+        </div>
+        
+        <!-- Message Box -->
+        <div id="messageBox" class="hidden mt-4 text-center bg-red-900/50 text-red-300 p-3 rounded-lg"></div>
+
+    </div>
+
+    <script>
+        // Encapsulating logic in a StockForecaster object for a unique structure
+        const StockForecaster = {
+            // --- DOM Elements ---
+            elements: {
+                predictBtn: document.getElementById('predictBtn'),
+                resultsDiv: document.getElementById('results'),
+                loader: document.getElementById('loader'),
+                messageBox: document.getElementById('messageBox'),
+                currentPriceEl: document.getElementById('currentPrice'),
+                predictedPriceEl: document.getElementById('predictedPrice'),
+                trendEl: document.getElementById('trend'),
+                tickerInput: document.getElementById('stockTicker'),
+                chartCanvas: document.getElementById('priceChart'),
+            },
+            
+            chartInstance: null,
+
+            // --- Initialization ---
+            init() {
+                this.elements.predictBtn.addEventListener('click', this.handleForecastClick.bind(this));
+            },
+
+            // --- Event Handler ---
+            handleForecastClick() {
+                const ticker = this.elements.tickerInput.value.trim();
+                if (!ticker) {
+                    this.showMessage("Please provide a stock ticker.");
+                    return;
+                }
+                
+                this.elements.resultsDiv.classList.add('hidden');
+                this.elements.loader.classList.remove('hidden');
+                this.elements.messageBox.classList.add('hidden');
+
+                setTimeout(() => {
+                    try {
+                        // 1. Generate unique, more volatile synthetic data
+                        const historicalData = this.generateVolatileSyntheticData(250);
+                        const prices = historicalData.map(d => d.close);
+
+                        // 2. Apply Double Exponential Smoothing (Holt's Method) for a more accurate, trend-aware forecast.
+                        // Alpha is the data smoothing factor, Beta is the trend smoothing factor.
+                        const { oneStepForecasts, prediction, finalTrend } = this.holtDoubleExponentialSmoothing(prices, 0.5, 0.5);
+                        
+                        // 3. Display results
+                        const lastClose = historicalData[historicalData.length - 1].close;
+                        this.elements.currentPriceEl.textContent = `$${lastClose.toFixed(2)}`;
+                        this.elements.predictedPriceEl.textContent = `$${prediction.toFixed(2)}`;
+                        
+                        const trendSign = finalTrend > 0 ? '+' : '';
+                        this.elements.trendEl.textContent = `${trendSign}$${finalTrend.toFixed(2)}`;
+                        this.elements.trendEl.style.color = finalTrend > 0 ? '#60a5fa' : '#f87171'; // Blue for up, Red for down
+
+                        // 4. Render the chart with the new model's fit
+                        this.renderChart(historicalData, oneStepForecasts);
+                        
+                        this.elements.loader.classList.add('hidden');
+                        this.elements.resultsDiv.classList.remove('hidden');
+
+                    } catch (error) {
+                        console.error("Forecast failed:", error);
+                        this.elements.loader.classList.add('hidden');
+                        this.showMessage("Could not perform forecast. Please try again.");
+                    }
+                }, 1500);
+            },
+            
+            // --- Data & Model Logic (Unique Implementations) ---
+
+            /**
+             * Generates synthetic stock data with more realistic "shocks".
+             */
+            generateVolatileSyntheticData(days) {
+                const data = [];
+                let lastClose = 100 + Math.random() * 50;
+                let trend = (Math.random() - 0.48); 
+                const baseVolatility = 1.5;
+
+                for (let i = 0; i < days; i++) {
+                    let currentVolatility = baseVolatility;
+                    // Introduce random market shocks
+                    if (Math.random() < 0.03) { 
+                        currentVolatility *= (3 + Math.random() * 5); // Sudden spike in volatility
+                        trend += (Math.random() - 0.5) * 0.5; // Potential trend shift
+                    }
+                    
+                    const change = (Math.random() - 0.5) * currentVolatility + trend;
+                    let close = lastClose + change;
+                    if (close < 10) close = 10 + Math.random(); // Floor price
+                    
+                    const high = Math.max(lastClose, close) + Math.random() * (currentVolatility / 2);
+                    const low = Math.min(lastClose, close) - Math.random() * (currentVolatility / 2);
+                    
+                    const date = new Date();
+                    date.setDate(date.getDate() - (days - i));
+                    
+                    data.push({ date, high, low, close });
+                    lastClose = close;
+                }
+                return data;
+            },
+
+            holtDoubleExponentialSmoothing(prices, alpha, beta) {
+                if (!prices || prices.length < 2) {
+                    throw new Error("Need at least two data points.");
+                }
+
+                let level = [prices[0]];
+                let trend = [prices[1] - prices[0]];
+                let oneStepForecasts = [null, null]; // Start with nulls as we need 2 points to begin
+
+                for (let i = 1; i < prices.length; i++) {
+                    const lastLevel = level[i - 1];
+                    const lastTrend = trend[i - 1];
+
+                    // Calculate current level
+                    const currentLevel = alpha * prices[i] + (1 - alpha) * (lastLevel + lastTrend);
+                    level.push(currentLevel);
+
+                    // Calculate current trend
+                    const currentTrend = beta * (currentLevel - lastLevel) + (1 - beta) * lastTrend;
+                    trend.push(currentTrend);
+                    
+                    // The forecast for this period was based on the *previous* level and trend
+                    if(i > 0) {
+                       oneStepForecasts.push(lastLevel + lastTrend);
+                    }
+                }
+
+                const finalLevel = level[level.length - 1];
+                const finalTrend = trend[trend.length - 1];
+                const prediction = finalLevel + finalTrend;
+
+                return { oneStepForecasts, prediction, finalTrend };
+            },
+
+
+            /**
+             * Calculates the standard deviation of daily percentage changes.
+             */
+            calculateVolatility(data) {
+                const dailyChanges = [];
+                for (let i = 1; i < data.length; i++) {
+                    dailyChanges.push((data[i].close - data[i-1].close) / data[i-1].close);
+                }
+                const mean = dailyChanges.reduce((a, b) => a + b, 0) / dailyChanges.length;
+                const squaredDiffs = dailyChanges.map(val => (val - mean) ** 2);
+                const variance = squaredDiffs.reduce((a, b) => a + b, 0) / squaredDiffs.length;
+                return Math.sqrt(variance) * 100; // Return as percentage
+            },
+
+            // --- UI & Rendering ---
+
+            /**
+             * Renders the chart with price and DES data.
+             */
+            renderChart(stockData, modelFitData) {
+                const ctx = this.elements.chartCanvas.getContext('2d');
+                if (this.chartInstance) this.chartInstance.destroy();
+
+                const labels = stockData.map(d => d.date.toLocaleDateString());
+                const closePrices = stockData.map(d => d.close);
+                
+                this.chartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: 'Closing Price',
+                            data: closePrices,
+                            borderColor: 'rgb(56, 139, 253)',
+                            borderWidth: 2,
+                            tension: 0.1,
+                            pointRadius: 0,
+                        }, {
+                            label: `DES Forecast Fit`,
+                            data: modelFitData,
+                            borderColor: 'rgb(234, 179, 8)',
+                            borderWidth: 2,
+                            pointRadius: 0,
+                            borderDash: [5, 5],
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        scales: {
+                            y: { ticks: { color: 'rgb(156, 163, 175)' }, grid: { color: 'rgba(255, 255, 255, 0.1)' } },
+                            x: { ticks: { color: 'rgb(156, 163, 175)', maxTicksLimit: 10 }, grid: { display: false } }
+                        },
+                        plugins: { legend: { labels: { color: 'rgb(209, 213, 219)' } } }
+                    }
+                });
+            },
+
+            showMessage(message) {
+                this.elements.messageBox.textContent = message;
+                this.elements.messageBox.classList.remove('hidden');
+            }
+        };
+
+        // Run the application
+        StockForecaster.init();
+    </script>
+
+</body>
+</html>
+
